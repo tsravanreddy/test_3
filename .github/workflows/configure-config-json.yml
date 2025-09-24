@@ -1,0 +1,98 @@
+name: Configure config.json from Issue
+on:
+  issues:
+    types: [opened, edited]
+permissions:
+  contents: write
+  issues: write
+jobs:
+  update-config:
+    if: github.event.issue.title == 'Configure config.json'
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract values from issue body
+        id: extract
+        shell: pwsh
+        run: |
+          $body = "${{ github.event.issue.body }}"
+          $driver_name = ($body -split "### Driver Name")[1] -split "###" | Select-Object -First 1
+          $driver_name = $driver_name.Trim()
+          $version = ($body -split "### Version")[1] -split "###" | Select-Object -First 1
+          $version = $version.Trim()
+          $instrument_model = ($body -split "### Instrument Model")[1] -split "###" | Select-Object -First 1
+          $instrument_model = $instrument_model.Trim()
+          $manufacturer = ($body -split "### Manufacturer")[1] -split "###" | Select-Object -First 1
+          $manufacturer = $manufacturer.Trim()
+          "driver_name=$driver_name" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "instrument_model=$instrument_model" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "manufacturer=$manufacturer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Debug extracted values
+        shell: pwsh
+        run: |
+          Write-Host "Driver Name: ${{ steps.extract.outputs.driver_name }}"
+          Write-Host "Version: ${{ steps.extract.outputs.version }}"
+          Write-Host "Instrument Model: ${{ steps.extract.outputs.instrument_model }}"
+          Write-Host "Manufacturer: ${{ steps.extract.outputs.manufacturer }}"
+
+      - name: Update config.json
+        shell: pwsh
+        run: |
+          $configPath = "config.json"
+          $config = Get-Content $configPath | ConvertFrom-Json
+          $config.driver_name = "${{ steps.extract.outputs.driver_name }}"
+          $config.version = "${{ steps.extract.outputs.version }}"
+          $config.instrument_model = "${{ steps.extract.outputs.instrument_model }}"
+          $config.manufacturer = "${{ steps.extract.outputs.manufacturer }}"
+          $config | ConvertTo-Json -Depth 10 | Set-Content $configPath
+
+      - name: Clean up workflow and issue template files
+        shell: pwsh
+        run: |
+          Write-Host "Removing workflow and issue template files..."
+          Remove-Item -Path ".github/workflows/configure-config-json.yml" -Force -ErrorAction SilentlyContinue
+          Remove-Item -Path ".github/ISSUE_TEMPLATE/configure-config-json.yml" -Force -ErrorAction SilentlyContinue
+          Write-Host "Files removed"
+
+      - name: Commit and push changes
+        uses: stefanzweifel/git-auto-commit-action@v5
+        with:
+          commit_message: "Configure config.json from issue and cleanup workflow and issue template"
+          file_pattern: |
+            config.json
+            .github/workflows/configure-config-json.yml
+            .github/ISSUE_TEMPLATE/configure-config-json.yml
+
+      - name: Add comment and close issue
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const issue_number = context.payload.issue.number;
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: issue_number,
+              body: ` **Configuration Updated Successfully!**
+              
+              The config.json has been updated with:
+              - **Driver Name:** ${{ steps.extract.outputs.driver_name }}
+              - **Version:** ${{ steps.extract.outputs.version }}
+              - **Instrument Model:** ${{ steps.extract.outputs.instrument_model }}
+              - **Manufacturer:** ${{ steps.extract.outputs.manufacturer }}
+              
+              Changes have been committed to the repository.
+              
+               **Cleanup:** The workflow and issue template files have been automatically removed as they're no longer needed.
+              
+              This issue will now be closed automatically.`
+            });
+            await github.rest.issues.update({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: issue_number,
+              state: 'closed'
+            });
